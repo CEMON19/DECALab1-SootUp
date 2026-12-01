@@ -8,8 +8,10 @@ import analysis.FileStateFact.FileState;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
+import sootup.core.jimple.basic.LValue;
 import sootup.core.jimple.basic.Local;
 import sootup.core.jimple.basic.Value;
 import sootup.core.jimple.common.expr.AbstractInvokeExpr;
@@ -34,29 +36,56 @@ public class TypeStateAnalysis extends ForwardAnalysis<Set<FileStateFact>> {
 	@Override
 	protected void flowThrough(@Nonnull Set<FileStateFact> in, @Nonnull Stmt stmt, @Nonnull Set<FileStateFact> out) {
 		copy(in, out);
-		// TODO: Implement your flow function here.
 		MethodSignature currentMethodSig = method.getSignature();
-		if(stmt instanceof JAssignStmt && ((JAssignStmt) stmt).getRightOp() instanceof JVirtualInvokeExpr){
-			FileStateFact stateFact = new FileStateFact(FileState.Init);
-			stateFact.addAlias(((JAssignStmt) stmt).getLeftOp());
-			out.add(stateFact);
-		}
-		if(stmt instanceof JInvokeStmt){
-			JVirtualInvokeExpr virtualInvokeExpr = (JVirtualInvokeExpr) stmt.getInvokeExpr();			
+		if(stmt.containsInvokeExpr()){
+			AbstractInvokeExpr invokeExpr = stmt.getInvokeExpr();
+			if(invokeExpr instanceof JSpecialInvokeExpr){
+				JSpecialInvokeExpr specialInvokeExpr = (JSpecialInvokeExpr) invokeExpr;
+				if(specialInvokeExpr.getMethodSignature().getName().equals("<init>")){					
+					FileStateFact stateFact = new FileStateFact(FileState.Init);
+					stateFact.addAlias(specialInvokeExpr.getBase());
+					out.add(stateFact);
+				}
+				
+			}		
+		if(invokeExpr instanceof JVirtualInvokeExpr){
+			JVirtualInvokeExpr virtualInvokeExpr = (JVirtualInvokeExpr) invokeExpr;			
+			String methodName = virtualInvokeExpr.getMethodSignature().getName();
 			Value receiver = virtualInvokeExpr.getBase();
 			for (FileStateFact fileStateFact : out) {
 				if(fileStateFact.containsAlias(receiver)){
-					if(currentMethodSig.getName().equals("open")){
+					if(methodName.equals("open")){
 					fileStateFact.updateState(FileState.Open);
 				}
-				if(currentMethodSig.getName().equals("close")){
+				if(methodName.equals("close")){
 					fileStateFact.updateState(FileState.Close);
 				}
 			}			
 		}
-		// this.reporter.reportVulnerability(currentMethodSig, stmt);
-		prettyPrint(in, stmt, out);
+		}				
+	}
+	if(stmt instanceof JAssignStmt)	{		
+		LValue leftVLocal = ((JAssignStmt)stmt).getLeftOp();
+		Value rightValue = ((JAssignStmt)stmt).getRightOp();
+		Optional<FileStateFact> existingFact = out.stream().filter(fact -> fact.containsAlias(rightValue)).findFirst();		
+		if(existingFact.isPresent()){
+			existingFact.get().addAlias(leftVLocal);
+		}
+	}
 
+	if(stmt instanceof JReturnVoidStmt){
+		boolean hasOpenFile = false;
+		for(FileStateFact stateFact: out){
+			if(stateFact.isOpened()){
+				hasOpenFile=true;
+				break;				
+			}
+		}
+		if(hasOpenFile){
+			this.reporter.reportVulnerability(currentMethodSig, stmt);
+		}
+	}
+		prettyPrint(in, stmt, out);
 	}
 
 	@Nonnull
@@ -71,6 +100,7 @@ public class TypeStateAnalysis extends ForwardAnalysis<Set<FileStateFact>> {
 	@Override
 	protected void copy(@Nonnull Set<FileStateFact> source, @Nonnull Set<FileStateFact> dest) {
 		// TODO: Implement the copy function here.
+		dest.clear();
 		for (FileStateFact fsf : source) {
 			dest.add(new FileStateFact(fsf));
 		}
@@ -79,6 +109,14 @@ public class TypeStateAnalysis extends ForwardAnalysis<Set<FileStateFact>> {
 	@Override
 	protected void merge(@Nonnull Set<FileStateFact> in1, @Nonnull Set<FileStateFact> in2, @Nonnull Set<FileStateFact> out) {
 		// TODO: Implement the merge function here.
+		out.clear();
+		for(FileStateFact fact:in1){
+			out.add(new FileStateFact(fact));
+		}
+
+		for(FileStateFact fact:in2){
+			out.add(new FileStateFact(fact));
+		}
 	}
 
 }
